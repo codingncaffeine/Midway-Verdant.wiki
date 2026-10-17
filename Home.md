@@ -1,1 +1,55 @@
-Welcome to the Midway-Verdant wiki!
+# Midway Verdant
+
+**Midway Verdant** is a low-level, clean-room emulator of the original Xbox, written in C++23. The console's own boot ROM, flash image and kernel run unmodified on an emulated machine: the MCPX southbridge, the NV2A graphics processor, the audio processor with its DSPs, IDE storage, the SMBus devices and the legacy PC devices behind the LPC bridge. There is no high-level emulation of the kernel or of any library: the firmware talks to emulated registers and the emulator answers as the hardware does.
+
+The goal is to be as cycle-accurate as can be achieved. One master clock in guest cycles drives every device, interrupt and DMA latency, so a run is deterministic and the timings a program can observe match the console's. A hardware-virtualised fast mode (KVM on Linux) runs the guest CPU at host speed for play and doubles as the oracle that a future cycle-counted CPU core will be checked against. See [[Architecture]].
+
+Repository: <https://github.com/codingncaffeine/Midway-Verdant> (GPL-3.0).
+
+## Why this wiki exists
+
+Two reasons:
+
+1. **A developer record.** Writing a device from public documents and then watching a real firmware accept or reject it produces facts that no single document contains: which bit the kernel polls, which answer it wants, what order things happen in. This wiki keeps those facts next to the sources they came from, so the reasoning behind each register and timing can be re-checked.
+2. **A workflow others can copy.** The project is clean room: no leaked material, no copied emulator code, and a mechanical scan that refuses proprietary files. The method (a ladder of allowed sources, a provenance ledger, a pre-commit scan with positive controls) is described in [[Clean-Room Methodology]] and [[Clean-Room Receipts]] in a form that does not depend on this console.
+
+## What you need
+
+Midway Verdant contains no Microsoft code or data and ships none. You supply dumps from your own console:
+
+- the 512-byte MCPX boot ROM,
+- a flash image (256 KiB, 512 KiB or 1 MiB),
+- a raw hard-disk image (a qcow2 image has to be converted to raw first),
+- optionally an EEPROM image: when none is given, one is generated from the running kernel's own key (see [[SMBus SMC and EEPROM]]).
+
+A host with `/dev/kvm` is required for the fast mode that currently runs the guest. Building needs a C++23 compiler, CMake and Ninja; the Vulkan renderer loads the Vulkan loader at run time and the tests that need a device skip when there is none.
+
+## Start here
+
+| Page | What it covers |
+|---|---|
+| [[Status]] | What runs today and what is next. |
+| [[Architecture]] | The machine on one bus and one timeline, the two CPU backends, the embeddable core boundary, the renderer and shell choices, the repository layout. |
+| [[Clean-Room Methodology]] | The policy, the source ladder, the receipts discipline, the mechanical guards, what it costs. |
+| [[Clean-Room Receipts]] | The provenance ledger: one row per load-bearing hardware fact with its source tier and how it was confirmed. |
+
+## Hardware
+
+| Page | What it covers |
+|---|---|
+| [[MCPX Legacy Devices]] | The 8259 pair and ELCR, the 8254 timer (1.125 MHz input), the MC146818 clock, the ACPI power-management block, the POST port, ISA odds and ends. |
+| [[PCI and Memory Map]] | Configuration mechanism #1, every function and its BARs and interrupt lines, the physical map, open-bus behaviour. |
+| [[Flash and Boot ROM]] | The mirrored flash window, the 512-byte boot ROM overlay, the hide bit, and how both are modelled under the fast mode. |
+| [[SMBus SMC and EEPROM]] | The SMBus controller, the system management controller, the EEPROM and how a valid image is generated with the kernel's own key. |
+| [[IDE and Storage]] | The ATA disk with its security lock, raw images, the ATAPI DVD drive as far as it is modelled, transfer timing. |
+| [[NV2A GPU]] | Registers, the pushbuffer walker, the Kelvin state machine, the shader translators, textures, the Vulkan renderer, the capture format. |
+| [[APU and DSP56300]] | The live audio processing unit, the voice setup engine and its front-end trap, our DSP56300 decoder, core and DMA engine, and what the firmware's audio program does. |
+| [[ACI AC97]] | The AC'97 controller: bus-master channels, descriptor lists consumed at 48 kHz, and the interrupt rules the kernel depends on. |
+| [[CPU and Fast Mode]] | The backend interface, the KVM backend, and the planned cycle-counted core. |
+
+## Deep dives
+
+| Page | What it covers |
+|---|---|
+| [[Boot Process]] | What the firmware does on this machine, step by step, and how each step was observed. |
+| [[Debugging and Tooling]] | The headless runner, trace categories, milestones, capture and replay tools, the gate and push flow, the scans, tooling gotchas. |
