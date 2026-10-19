@@ -32,7 +32,7 @@ The boot ROM is exactly 512 bytes (a different size is refused). It sits at **0x
 
 The control is a bit in the LPC bridge's PCI configuration space (function 0:1.0, see [[PCI and Memory Map]]): **register 0x80, bit 1**. Any write to that register with bit 1 set hides the ROM. The write is recognised at any access width and byte offset that covers register 0x80, so byte, word and dword config writes all work.
 
-- Hiding is one-way in the model: once the ROM is hidden nothing re-shows it. A register write that clears the bit does not restore the overlay. A machine reset is not yet modelled.
+- Hiding is one-way in the model: once the ROM is hidden a register write that clears the bit does not restore the overlay. A machine reset does: the SMC's reset request (the front-panel reset, or `--reset-at` in the runner) restarts the console with the CPU at its vector, every PCI function's BARs unmapped, the boot ROM shown again, and the interrupt controllers, timer, SMBus controller, GPU, APU, AC'97 controller and drives at power-on, with RAM kept.
 - The boot ROM's own interpreter refuses to set that bit itself. The second-stage loader does.
 - Hiding fires a notification to every interested party: the machine records a milestone with the timeline stamp (the `rom hidden` milestone the runner and the smoke test report), and the fast mode swaps its memory slot (below).
 - Hiding a ROM that is already hidden, or that was never loaded, does nothing.

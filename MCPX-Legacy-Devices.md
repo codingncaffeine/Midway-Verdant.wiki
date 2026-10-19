@@ -30,13 +30,13 @@ The following lines are wired in the machine. All reach the 8259 pair as edge or
 | IRQ | Source | Modelled as |
 |---|---|---|
 | 0 | 8254 channel 0 output | Edge, an event on the timeline. |
-| 1 | USB host controller 0 | Placeholder function; no interrupt source yet. |
+| 1 | USB host controller 0 | Level from the OpenHCI controller (see [[USB and Network]]). |
 | 3 | NV2A | Level from PMC (see [[NV2A GPU]]). |
-| 4 | Network controller | Placeholder function. |
+| 4 | Network controller | Level from the controller's interrupt status through its mask (see [[USB and Network]]). |
 | 5 | Audio processing unit | Level following the summary bit of the status/enable pair (see [[APU and DSP56300]]). |
 | 6 | AC'97 controller | Level from the channel conditions (see [[ACI AC97]]). |
 | 8 | RTC | Level; register C's read clears it. |
-| 9 | USB host controller 1 | Placeholder function (unused on retail hardware). |
+| 9 | USB host controller 1 | Level from the second OpenHCI controller (no device is attached to it). |
 | 11 | SMBus controller | Level from the control/status pair (see [[SMBus SMC and EEPROM]]). |
 | 14 | IDE primary channel | Level (see [[IDE and Storage]]). |
 
@@ -52,12 +52,12 @@ Two 8259A controllers: master on 0x20/0x21, slave on 0xA0/0xA1, slave output wir
 - **Operation words.** OCW1 is the interrupt mask. OCW2 has non-specific and specific EOI, rotate on non-specific and specific EOI, set priority, and rotate in automatic EOI mode (the last tracked loosely). OCW3 selects reading IRR or ISR and poll.
 - **Priority.** Fully nested mode with rotation: line `(i + priority_add) & 7` has priority `i`. Special fully nested mode is honoured on the cascade.
 - **Output.** The pair presents a level to the CPU backend. `pending_vector` tells the backend which vector would be delivered without acknowledging it; `acknowledge` performs the INTA cycle: sets ISR, clears IRR in edge mode, returns the vector. A request that is withdrawn before acknowledgement yields the spurious vector (IRQ7's).
-- **Cascade.** An acknowledge on IRQ2 reads the slave's pending line and returns the slave's vector, then re-evaluates whether the slave still drives the cascade.
+- **Cascade.** An acknowledge on IRQ2 reads the slave's pending line and returns the slave's vector, then re-evaluates whether the slave still drives the cascade. The slave's INT output follows its state after every change, so an EOI or a mask write that uncovers a request raises the cascade again.
 - **Wake-up.** When the output becomes asserted the backend is kicked, so a CPU sleeping in HLT or about to enter the guest sees it promptly (see [[CPU and Fast Mode]]).
 
 ### ELCR
 
-Port 0x4D0 (master) and 0x4D1 (slave) are the edge/level control registers. Lines 0, 1, 2 (master) and 8, 13 (slave bits 0 and 5) are always edge: writes are masked to 0xF8 and 0xDE respectively. A line marked level in the ELCR is held in IRR for as long as the source asserts it; a line marked edge latches only on a rising edge.
+Port 0x4D0 (master) and 0x4D1 (slave) are the edge/level control registers. Only the timer (IRQ 0) and the cascade (IRQ 2) are fixed to edge mode, so the master's writes are masked to 0xFA. The PC rule that also keeps IRQ 1, 8 and 13 on edge does not hold here: IRQ 1 is the first USB controller, a level-sensitive PCI interrupt, and a level line held on edge mode loses every request that arrives while it is already high. A line marked level in the ELCR is held in IRR for as long as the source asserts it; a line marked edge latches only on a rising edge.
 
 ### What the firmware confirmed
 
@@ -77,7 +77,7 @@ The input clock is **1.125 MHz**. The public wiki describes the console's timer 
 
 ### Channels
 
-- **Channel 0** output is IRQ0. The edge is an event on the timeline, scheduled from the programmed mode and reload, not polled.
+- **Channel 0** output is IRQ0. The edge is an event on the timeline, scheduled from the programmed mode and reload, not polled. In the fast mode the vCPU and the timeline are not in lockstep, so an edge can arrive while the previous one is still latched and the 8259 would merge them; a late edge goes to a backlog (bounded at 200) and is raised again at each acknowledge, and a new channel 0 rate voids it (the accurate mode keeps the hardware's behaviour). The run summary reports late ticks delivered and dropped.
 - **Channel 1** exists and counts but has no wired output (historically DRAM refresh).
 - **Channel 2** is gated by port 0x61 bit 0; its output reads back on port 0x61 bit 5. A gate rising edge reloads the channel in modes 2 and 3.
 
@@ -108,7 +108,7 @@ Ports 0x70 (index; bit 7 is the NMI mask and reads back set) and 0x71 (data), wi
 
 ### Time
 
-The time registers (seconds, minutes, hours, weekday, day, month, year, with alarms) advance with the master timeline from a base fixed at reset. The base is the host's clock or, for a deterministic run, `--rtc-time UNIX`. Civil-from-days arithmetic is done in the emulator, so no host time zone is involved. A century byte at CMOS offset 0x32 is maintained where PC firmware keeps it. Writes to the time registers while register B's SET bit is clear re-base the clock; writing B with SET going from 1 to 0 applies the registers.
+The time registers (seconds, minutes, hours, weekday, day, month, year, with alarms) advance with the master timeline from a base fixed at reset. The base is the host's clock or, for a deterministic run, `--rtc-time UNIX`. Civil-from-days arithmetic is done in the emulator, so no host time zone is involved. The century lives in CMOS byte 0x7F, not at 0x32 where PC firmware keeps it: the kernel's clock read takes the time registers 0x00-0x09 and then index 0x7F. Writes to the time registers while register B's SET bit is clear re-base the clock; writing B with SET going from 1 to 0 applies the registers.
 
 Register B selects BCD or binary and 12 or 24 hour format; conversion is done on every read and write, so whichever format the kernel selects is what it sees.
 
@@ -136,12 +136,12 @@ The LPC bridge's BAR0 points at a 256-byte I/O block: PM1 status/enable/control,
 | +0x00 | PM1 status | Write one to clear. |
 | +0x02 | PM1 enable | Stored. |
 | +0x04 | PM1 control | SLP_EN (bit 13) with SLP_TYP (bits 12:10) requests a power transition; the bit is self-clearing and the machine requests power off with the type in the report. |
-| +0x08 | PM timer | 24-bit counter at **3.579545 MHz**, derived from the timeline. |
+| +0x08 | PM timer | 32-bit counter at **3.375 MHz**, derived from the timeline. |
 | +0x20 and up, +0xC0 and up | MCPX general-purpose and SMI registers | Stored and logged until understood. |
 
 The kernel writes the general-purpose event enables at +0x22 and +0x28, toggles a byte at +0xCF between two values repeatedly (a GPIO; what it drives is not known), and writes a few bytes at +0x49, +0xCD, +0xD9 and +0x26. The model stores them; their meaning is documented as unconfirmed.
 
-Open: the 3.579545 MHz PM timer rate is the ACPI standard and has not been confirmed from a trace. The SCI/SMI routing of the PM1 and general-purpose events is not implemented.
+The rate and width are what the kernel's performance counter assumes: its frequency query returns 3375000, and its counter read takes the timer port as a 32-bit value and carries on bit 31 into its high word. A counter at the PC's 3.579545 MHz that wrapped at 24 bits ran 6 % fast and fell back to zero every 4.7 s, so a deadline computed near the top of the range was never reached and anything paced by the counter (movie players, timed menus) saw time run backwards. The SCI/SMI routing of the PM1 and general-purpose events is not implemented.
 
 ## POST port and ISA odds and ends
 
@@ -152,8 +152,8 @@ Open: the 3.579545 MHz PM timer rate is the ACPI standard and has not been confi
 
 ## Open items
 
-- The PM timer rate and the meaning of the MCPX-specific PM registers: documented, not yet confirmed by trace.
+- The meaning of the MCPX-specific PM registers: documented, not yet confirmed by trace.
 - BCD mode on the PIT, and SCI/SMI delivery from the PM block, are not implemented because the firmware does not use them.
-- The slave PIC's vector base and the exact IRQ numbers of the placeholder functions are as the kernel and the public function dumps give them; they are exercised only for the functions that have a real device.
+- The slave PIC's vector base and the exact IRQ numbers are as the kernel and the public function dumps give them.
 
 Provenance for each fact above: see [[Clean-Room Receipts]].

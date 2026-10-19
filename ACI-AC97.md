@@ -68,11 +68,11 @@ The kernel's run value enables the bus master together with LVBIE, IOCE and FEIE
 
 | Stage | Rate | Where |
 |---|---|---|
-| GP frame tick | 1500 per second | [[APU and DSP56300]] |
-| GP output | 32 stereo samples (128 bytes) per frame = 192,000 bytes per second | FIFO 0 ring in RAM, 8 KiB |
+| APU frame clock | 1500 per second | [[APU and DSP56300]] |
+| Processor output | 32 stereo samples (128 bytes) per frame = 192,000 bytes per second; the EP writes 256 samples every eighth frame | FIFO 0 ring in RAM, 8 KiB |
 | ACI consumption | 96,000 16-bit samples per second = 192,000 bytes per second | PCM out descriptor list |
 
-The two rates are equal by construction, which is why the kernel can point the PCM out list at the very ring the GP writes. The ring wraps every 42.67 ms.
+The two rates are equal by construction, which is why the kernel can point the PCM out list at the very ring the processors write. The ring wraps every 42.67 ms. The controller plays the ring milliseconds behind where the encode processor writes it (every frame before the newest has finished), and it does not wait for the processors' frame in flight before it reads: the hardware runs the processors alongside the CPU too, so titles keep that lead.
 
 ## Descriptor lists
 
@@ -86,15 +86,15 @@ Samples are 16-bit stereo at 48 kHz, so the channel consumes **96,000 samples pe
 
 ## Timing and behaviour
 
-Buffers complete on the master timeline, one event per buffer; nothing is stepped per sample. PICB is computed from the time elapsed in the current buffer.
+A buffer completes on the master timeline, one event per buffer, and the bus master reads it **as it plays it**, 32 samples at a time at the sample clock. The processors write the ring the controller is playing, so a copy taken when the buffer completes would stitch each 42 ms buffer together from two passes of the ring (the boot sound had about 28 clicks a second, a title's music hundreds). PICB is computed from the time elapsed in the current buffer.
 
 - **IOC** sets BCIS in SR (and the interrupt follows if IOCE is enabled).
-- **Last valid buffer.** When CIV equals LVI at a completion, the channel sets LVBCI, DCH and CELV and halts.
-- **Resume.** Writing LVI while the channel is halted resumes it from the prefetched index, **even when the value written is the same**. The kernel re-arms its single 8 KiB buffer this way. Empty descriptors (length zero) complete at once.
+- **Last valid buffer.** When CIV equals LVI at a completion, the channel sets LVBCI and carries on: the MCPX's controller does not halt at the last valid buffer as the Intel and AMD controllers do. It continues through the list, empty descriptors completing at once, and back round to the first. The kernel depends on it: it programs one descriptor over the APU's 8 KiB output ring, never advances the last valid index while the boot sound plays, and only acknowledges the status. This is inferred from the kernel's behaviour and marked to verify on hardware.
+- **Resume.** Writing LVI while a channel is halted resumes it from the prefetched index, **even when the value written is the same**. Empty descriptors (length zero) complete at once.
 - **Reset.** CR.RR resets the channel: CIV, LVI and PIV go to zero, SR to DCH. The bit does not stick, so the kernel's poll for it returning to zero succeeds.
 - **Interrupt.** The line is high when any channel has `(BCIS and IOCE) or (LVBCI and LVBIE) or (FIFOE and FEIE)`.
 - **S/PDIF channel.** It mirrors PCM out (the same buffer) and reports **no interrupt**.
-- **Samples** are handed to a sink callback as they are consumed. There is no sound output yet and no resampling (48 kHz is native).
+- **Samples** are handed to a sink callback as they are consumed; there is no resampling (48 kHz is native). The libretro core's sink collects them and each `retro_run` hands the frontend exactly the whole stereo frames the console played since the last call, with silence only while the PCM output is halted (and at most a quarter second kept if the frontend stops calling). `mv-retro-host --wav FILE` writes them as a 48 kHz stereo WAV.
 
 ## What the kernel does
 
@@ -128,7 +128,7 @@ Each list is **one entry**: one 8 KiB buffer, IOC and BUP set, which is exactly 
 
 ## Open items
 
-- Sound output: the sink has no host device behind it yet, and the SDL shell is not built.
+- Sound output in the SDL shell: the window does not play the sink's samples; the libretro core is the audio path today.
 - PCM in and microphone capture are not consumed.
 - Documented, not yet confirmed by trace: the exact bit position of the S/PDIF interrupt in GLOB_STA, the resume semantics against the original ICH, the meaning of the console's S/PDIF control word, and codec identity registers.
 - Pausing a channel (clearing run) drops the buffer in flight and restarts it when run is set again; this is a guess.

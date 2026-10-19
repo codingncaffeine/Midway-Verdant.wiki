@@ -1,8 +1,8 @@
 # CPU and Fast Mode
 
-The console's CPU is a 733.333 MHz Intel Pentium III "Coppermine" on a 133.333 MHz front-side bus (multiplier 5.5), with 128 KiB of L2 cache, MMX and SSE and no SSE2. The project has a plan for two ways of running it behind one interface: a **hardware-virtualised fast mode** (built, on Linux through KVM) and a **cycle-counted interpreter** (not started). This page documents the backend interface, the KVM backend in detail, and why the interpreter is the accurate path and the fast mode its oracle.
+The console's CPU is a 733.333 MHz Intel Pentium III "Coppermine" on a 133.333 MHz front-side bus (multiplier 5.5), with 128 KiB of L2 cache, MMX and SSE and no SSE2. The project runs it two ways behind one interface: a **hardware-virtualised fast mode** (on Linux through KVM, the default and the way to play) and a **cycle-counted interpreter** of our own (`--cpu p6`, built, checked against the fast mode, not yet fast enough for play). This page documents the backend interface, the KVM backend in detail, the guest clock, and the interpreter with its role as the accurate path.
 
-Today only the fast mode exists. On a host without `/dev/kvm`, or on a platform with no backend, the runner reports why and exits.
+On a host without `/dev/kvm`, or on a platform with no hypervisor backend (Windows today), `--cpu kvm` reports why and exits; `--cpu p6` runs anywhere.
 
 ## The backend interface
 
@@ -18,6 +18,8 @@ Today only the fast mode exists. On a host without `/dev/kvm`, or on a platform 
 | `stats()` | Exits (by reason and by injected vector), MMIO and port exits, HLT exits, interrupt-window exits, kicks, EINTR exits |
 | `read_regs()` | General registers, segment selectors, control registers and the TSC, for the end-of-run report |
 | `set_dirty_tracking()`, `take_dirty_pages()` | Which RAM pages the guest wrote since the last call, for the capture instruments |
+| `owns_timeline()`, `timeline_cycles()` | Whether the backend's instruction stream is the master clock (the interpreter) or the timeline follows another source (KVM) |
+| `report()` | Backend-specific lines for the end-of-run report |
 
 `make_fast_backend` returns the platform's hypervisor backend or a reason it cannot. On platforms other than Linux it returns "no hardware virtualization backend on this platform yet".
 
@@ -27,7 +29,7 @@ Today only the fast mode exists. On a host without `/dev/kvm`, or on a platform 
 
 **CPUID** is presented as a Coppermine Pentium III: vendor string "GenuineIntel", maximum basic leaf 2, signature family 6, model 8, stepping 10. The feature word advertises FPU, VME, DE, PSE, TSC, MSR, PAE, MCE, CX8, SEP, MTRR, PGE, MCA, CMOV, PAT, PSE36, MMX, FXSR and SSE; no SSE2 and no APIC is used. Leaf 2 carries cache descriptors; the extended range is empty. The firmware takes the paths it took on the console because it sees the CPU it expects. The exact signature and feature word are the documented values; hardware confirmation is outstanding (see the ledger).
 
-**TSC.** The guest's time-stamp counter is scaled to 733.333 MHz (`KVM_SET_TSC_KHZ`, hardware TSC scaling on AMD hosts) so a second of guest TSC is a second of wall time, the rate software calibrates against. If the host cannot scale the TSC, the backend traces that the guest TSC runs at the host rate. The TSC starts at zero at reset.
+**TSC.** The guest's time-stamp counter counts 733.333 MHz of guest time (`KVM_SET_TSC_KHZ`, hardware TSC scaling where the host has it). With the guest clock (below), guest time inside the guest runs several times faster than the host's, and the TSC is scaled to match. If the host cannot scale the TSC, the backend traces that the guest TSC runs at the host rate. The TSC starts at zero at reset.
 
 **Registers at reset.** Real mode, code segment selector 0xF000 with its base at 0xFFFF0000 and instruction pointer 0xFFF0 (physical 0xFFFFFFF0, inside the boot ROM overlay), CR0 at its power-on value, other segments zero-based with 64 KiB limits. Intel hosts need two helper addresses set for real-mode guests; they are set and are harmless elsewhere.
 
@@ -52,7 +54,7 @@ The kernel never uses the local or I/O APIC, so the backend runs **without an in
 2. asks the PIC pair for a pending vector,
 3. if the guest can take it (interrupt flag set, the vCPU ready for injection), acknowledges the PIC and injects the vector with `KVM_INTERRUPT`; otherwise requests an interrupt window so the guest exits as soon as it can accept one.
 
-A `HLT` with interrupts enabled sleeps on a condition variable until a device raises a line or a stop is requested; the machine's timer loop wakes it.
+A `HLT` with interrupts enabled sleeps on a condition variable until a device raises a line or a stop is requested; the machine's timer loop wakes it. The kernel itself never executes `HLT` while idle (see "The idle loop" below).
 
 ### The kick
 
@@ -61,6 +63,7 @@ Devices run on other threads (the machine's timer loop). When one raises an inte
 - `kick()` sets `immediate_exit` in the shared run area and sends the thread a signal.
 - The signal handler sets `immediate_exit` too, so a `KVM_RUN` entered after the signal has been delivered leaves at once instead of sleeping (the race the KVM documentation describes for this flag).
 - The vCPU thread clears `immediate_exit` just before each entry and treats `EINTR` as "kicked: loop around to inject or stop".
+- The flag is written with atomic stores by the signal handler, by `kick()` on the io thread and by the vCPU thread's reset before `KVM_RUN`, and the handler preserves `errno`. A plain byte written from several threads was a data race: a ThreadSanitizer build reported 109 races on it, and after the change boots a title for 30 seconds of console time with the vCPU, io and APU threads without a report. The vCPU thread is named `mv-vcpu` so `top -H` and profilers can tell it from the frontend's thread.
 
 **The lesson behind this design.** An earlier arrangement used a signal that stayed blocked outside `KVM_RUN`. A kick arriving while the signal was blocked was never consumed, so `KVM_RUN` returned `EINTR` forever: 5.8 million exits and a frozen guest. The signal must stay deliverable and its handler must set `immediate_exit`.
 
@@ -75,13 +78,28 @@ Devices run on other threads (the machine's timer loop). When one raises an inte
 | SHUTDOWN | A triple fault; the backend reads the registers and stops with `triple fault at cs:eip` |
 | FAIL_ENTRY, INTERNAL_ERROR, anything else | Stop with the hypervisor's reason |
 
-### Time
+### Time: the guest clock
 
-In the fast mode the master timeline follows the host clock converted to guest cycles: each exit and each timer-loop wake advances the scheduler to "now", firing due events in order. The same device code is meant to run under the interpreter, where the timeline would be driven by instruction cycle counts instead. The fast mode is labelled as such, because it gives no cycle accuracy: instruction timing is whatever the host does.
+In the fast mode the console's time is **the work its CPU did**, never the host's clock (`--guest-clock cputime`, the default; `--guest-clock wall` is the old timeline). Guest time advances with the vCPU thread's CPU time, scaled by `--fast-cpu-scale` (default 2: a host core is several times a Pentium III at 733 MHz), through the guest and the short exits it makes. A long exit (the GPU's pusher and renderer, a paused frame, the thread descheduled) and the host running something else cost the console nothing.
+
+Why: when every device timer ran on the wall clock, host load and the renderer stopped the CPU while the clock kept running, so the boot animation fell behind its own sound clock and the kernel never cued its closing jingle under load. With the guest clock, the animation renders the same number of frames loaded or not (the pace test passes pinned to two busy cores), and the libretro core runs exactly one console frame per `retro_run`, holding the CPU at the vblank.
+
+- The guest's TSC runs at the same scaled rate, and every long exit is taken back off it through the vCPU's TSC offset; the guest's own TSC writes are trapped so the account stays right. The TSC still leads console time by a small amount over a long run (tenths of a second in a minute) because it follows wall time through short exits that leave the CPU; an instrument names both parts.
+- The io thread fires device events on the clock read live, in parallel with the guest; a timer on the vCPU thread fires them itself when the io thread is late (late timer ticks under load fell from 2840 to 27, worst interrupt latency 0.3 ms).
+- **Late timer ticks are delivered, not lost.** The vCPU and the timeline are not in lockstep, so an IRQ0 edge could arrive while the previous one was still latched and the 8259 merged them; the kernel saw about 850 ticks a second and its clock ran 15 % slow. As KVM's in-kernel PIT and QEMU's delay policy do, an edge that finds IRQ0 still latched goes to a backlog (bounded at 200) and is raised again at each acknowledge.
+- `--speed S` keeps the console's time to S times the host clock (default 1; 0 runs as fast as the host allows, for tests and captures).
+
+The fast mode is labelled as such, because it gives no cycle accuracy: instruction timing is whatever the host does.
+
+### The idle loop
+
+The kernel never executes `HLT`: with nothing to run it spins `STI, NOP, NOP, CLI` and looks for deferred procedure calls and a ready thread, so an idle console burned host time at the guest clock's rate (one title's attract mode spent about 70 % of its host time in that loop by an EIP profile). Once the kernel is in RAM, its two such loops (the idle thread's, and one that only retires DPCs) are found by their shape and each gets a hardware execution breakpoint on its second `NOP`, where interrupts are enabled and the loop has not yet looked for work. A hit with no interrupt injected since the previous hit means the loop went round, looked and found nothing: the CPU halts as at `HLT`, guest time skipping to the next event (the TSC moves as far, and the GPU's FIFO thread finishes first); any other hit steps over the breakpoint with the resume flag. On one CPU only an interrupt can give the idle loop work, so the guest cannot tell. Results: one attract mode ran 16 % faster, a race 8 % faster, idle-bound titles up to 2.6 times; displayed frames, a 23-title frame-count sweep, the boot animation's frames and jingle, and an open-source SDK's audio sample (byte-exact) are unchanged. `MV_IDLE_SKIP=0` lets it spin; the breakpoint instruments (`--break-eip`, `--break-mmio`) take the debug registers and turn it off.
 
 ### Dirty-page tracking
 
-When a capture is requested (`--capture`), the backend enables dirty logging on both RAM slots before the first run. `take_dirty_pages` reads the log for each slot and merges them; the bus's own record of device writes is merged separately by the GPU capture code (see [[NV2A GPU]]).
+A capture (`--capture`) enables dirty logging on both RAM slots before the first run, and `take_dirty_pages` reads and merges the logs; the bus's own record of device writes is merged separately (see [[NV2A GPU]]). The record of device-written pages is atomic words (`fetch_or` to mark, `exchange` to take), because the APU's thread writes RAM too.
+
+The live renderer needs to know when the CPU rewrites a texture or render target but not every written page. Logging the whole of RAM re-protected every written page at each harvest and the faults counted as guest time (a CPU-heavy racing title's CPU time per frame fell from 7.3 to 2.6 ms with logging off). The backend therefore enables `KVM_CAP_MANUAL_DIRTY_LOG_PROTECT2` with the log initially set: KVM protects only the pages the emulator clears, which are the pages under textures and render targets; large pages stay everywhere else. A page written once is reported once. Without the capability the backend logs every page as before. `MV_DEBUG_NO_WRITE_TRACKING=1` turns tracking off as a measurement control.
 
 ### What the traces confirmed
 
@@ -89,23 +107,31 @@ When a capture is requested (`--capture`), the backend enables dirty logging on 
 - The kernel's 1 ms timer interrupt reaches the guest at 1000 Hz: 950 to 1050 over a two-second run.
 - The run ends with the kernel in its idle loop (protected mode, in the kernel's address range) and the boot smoke test checks the register state.
 
-## The cycle-counted core (not started)
+## The cycle-counted core
 
-The accurate path is a Pentium III interpreter of our own, with per-instruction cycle costs from Intel's and public instruction-timing tables, a configurable L1/L2/DRAM penalty model, and interrupt latency modelled. It would cover the full IA-32 the Coppermine executes: x87, MMX, SSE, protected mode, segmentation, paging with 4 KiB and 4 MiB pages, the PAT and MTRR semantics software can observe, exceptions, the TSC, the model-specific registers the kernel touches.
+`--cpu p6` runs our own Pentium III interpreter behind the same `CpuBackend` interface. Its instruction stream is the master timeline: the scheduler advances at every deadline the core crosses and before every device access, so events fire at exact cycles, and `HLT` sleeps the clock to the next event. Milestones are polled on the timeline, so their timestamps are deterministic.
+
+**Instruction set.** Prefixes and both opcode maps; real and protected mode with cached descriptors; paging with 4 KiB and 4 MiB pages and the accessed and dirty bits; exceptions and interrupt delivery through the IVT and IDT with stack switches; the privileged instructions; the MSRs and CPUID as the Coppermine answers them; the x87 unit (run on the host's own x87 under the guest's control word, with a skip for the extended-precision tests where the host has no 80-bit x87), MMX aliased on the x87 stack, and SSE under the guest's MXCSR. Lazy flags record which bits an instruction leaves undefined.
+
+**Cycle model.** A P6 pipeline model: 4-1-1 decode, a 40-uop reorder buffer, issue to ports 0-4 with Pentium II/III uop counts and latencies through a register scoreboard, in-order retirement, L1 and L2 tag arrays, a branch target buffer with a return stack, and uncached device latencies. The run summary reports IPC, misses, mispredicts and stalls. Under it the boot animation's timing against a recording of a real console is the check available without hardware; the cycle constants themselves need a hardware timing measurement that a video cannot give, so they stay modelled values.
+
+**The oracle.** `--oracle` adds a second KVM vCPU on the same RAM and flash. It replays every instruction from the interpreter's pre-state with the interpreter's device reads answered from its log, then compares registers, segments, control registers, flags, the FPU state and the buffered memory writes. A divergence is printed with both states and the hardware's view is adopted, so one run finds many bugs. KVM single-steps with the trap flag, which an entry must carry itself and which an MMIO write's retirement drops, so such a step ends at its exit. The oracle found, among others, that an x87 push clears C1, that FSTP to a register clears C1, that the unary SSE ops read their source lane, and that C1 after an arithmetic op is the host's round-up bit read in the same asm block as the op.
+
+About twenty unit tests pin the decoder forms, the flag rules on asymmetric cases, strings, real-mode interrupts, the switch to protected mode, paging and a page fault through the IDT.
 
 Why it exists alongside the fast mode:
 
 1. A hardware-virtualised guest runs at host speed with no cycle count, so it can never be the accurate path.
-2. The fast mode **boots the machine today** and lets every device be developed against a running kernel before the interpreter exists.
-3. **Differential testing.** Running the same boot on KVM and on the interpreter and diffing the device-visible traces (the sequence of port and MMIO accesses and interrupt injections) is the fastest way known to make an interpreter correct. Every diff is a bug in one of them, and the KVM side is the oracle.
-4. Players want full speed before the accurate core can deliver it.
+2. The fast mode boots the machine and lets every device be developed against a running kernel; the interpreter is checked against it instruction by instruction.
+3. Players want full speed, which the fast mode gives.
 
-The interpreter plugs into the same bus and the same master clock through the same interface, which is why devices never talk to a backend. Nothing of it exists yet; the interface and the fast mode are the foundation.
+The next steps for the interpreter are speed (a decoded-instruction cache, then a recompiler that keeps its cycle accounting) and hardware timing constants.
 
 ## Open items
 
-- A Windows hypervisor backend (WHPX) is not started.
+- A Windows hypervisor backend (WHPX) is not started; Windows runs the interpreter only.
 - The exact CPUID signature and feature word, and the TSC frequency, are documented values, not confirmed against hardware.
-- In the fast mode, guest instruction timing is not modelled; device timing is exact in guest cycles but the CPU between exits runs at host speed.
+- In the fast mode, guest instruction timing is not modelled beyond the scaled CPU time; device timing is exact in guest cycles.
+- The interpreter is not yet fast enough for play, and its cycle constants are modelled.
 
 Provenance for each fact above: see [[Clean-Room Receipts]].

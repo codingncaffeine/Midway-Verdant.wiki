@@ -16,6 +16,7 @@
 - [[NV2A GPU]]
 - [[APU and DSP56300]]
 - [[ACI AC97]]
+- [[USB and Network]]
 - [[CPU and Fast Mode]]
 
 **Deep Dives**

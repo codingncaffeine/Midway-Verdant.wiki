@@ -33,15 +33,15 @@ All vendor IDs are 0x10DE. The class code, revision and interrupt line are what 
 | 0:0.3 | DRAM controller | 0x02A6 | 0x050000 | - | - | Placeholder. |
 | 0:1.0 | LPC / ISA bridge | 0x01B2 | 0x060100 | BAR0 I/O 256 B (ACPI block) | - | Implemented: ROM hide, IDE/NIC enable, PM block. |
 | 0:1.1 | SMBus controller | 0x01B4 | 0x0C0500 | BAR0 I/O 16 B, BAR1 I/O 16 B (controller), BAR2 I/O 32 B | 11 | Implemented. |
-| 0:2.0 | USB host controller 0 | 0x01C2 | 0x0C0310 | BAR0 memory 4 KiB | 1 | Placeholder. |
-| 0:3.0 | USB host controller 1 | 0x01C2 | 0x0C0310 | BAR0 memory 4 KiB | 9 | Placeholder (unused on retail hardware). |
-| 0:4.0 | Network controller | 0x01C3 | 0x020000 | BAR0 memory 1 KiB, BAR1 I/O 16 B | 4 | Placeholder. |
+| 0:2.0 | USB host controller 0 | 0x01C2 | 0x0C0310 | BAR0 memory 4 KiB | 1 | Implemented: OpenHCI with a root hub (see [[USB and Network]]). |
+| 0:3.0 | USB host controller 1 | 0x01C2 | 0x0C0310 | BAR0 memory 4 KiB | 9 | Implemented: OpenHCI, nothing attached. |
+| 0:4.0 | Network controller | 0x01C3 | 0x020000 | BAR0 memory 1 KiB, BAR1 I/O 16 B | 4 | Implemented with no cable (see [[USB and Network]]). |
 | 0:5.0 | Audio processing unit | 0x01B0 | 0x040100 | BAR0 memory 512 KiB | 5 | Implemented (see [[APU and DSP56300]]). |
 | 0:6.0 | AC'97 audio controller | 0x01B1 | 0x040100 | BAR0 I/O 256 B, BAR1 I/O 128 B, BAR2 memory 4 KiB | 6 | Implemented (see [[ACI AC97]]). |
 | 0:8.0 | PCI-to-PCI bridge | 0x01B8 | 0x060400 | - | - | Placeholder, header type 1, secondary bus 2. |
 | 0:9.0 | IDE controller | 0x01BC | 0x01018A | BAR4 I/O 16 B (bus master) | 14 | Implemented (see [[IDE and Storage]]). |
 | 0:1E.0 | AGP bridge | 0x01B7 | 0x060400 | - | - | Placeholder, header type 1, secondary and subordinate bus 1. |
-| 1:0.0 | NV2A GPU | 0x02A0 | 0x030000 | BAR0 memory 16 MiB, BAR1 memory 128 MiB (prefetchable), BAR2 memory 512 KiB (prefetchable) | 3 | Register store plus pushbuffer walker (see [[NV2A GPU]]). |
+| 1:0.0 | NV2A GPU | 0x02A0 | 0x030000 | BAR0 memory 16 MiB, BAR1 memory 128 MiB (prefetchable), BAR2 memory 512 KiB (prefetchable) | 3 | Implemented: registers, pushbuffer walker, Kelvin state machine and Vulkan renderer (see [[NV2A GPU]]). |
 
 Functions that have an interrupt line also report interrupt pin A. "Placeholder" means the function answers configuration cycles with the right identity and its BARs size and relocate correctly, and nothing more: the kernel's scan finds it, and its memory or I/O range is not yet decoded to a device.
 

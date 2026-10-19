@@ -136,7 +136,7 @@ These are known from a public page and used by the model, but no trace, band or 
 | The NV2A core clock (233.333 MHz) and the PTIMER numerator/denominator relation. | 3 | Used for the timeline conversion and timestamps; not compared with hardware. | [[NV2A GPU]] |
 | The NV2A identity value (BOOT_0). | 3 | The firmware accepts the value. | [[NV2A GPU]] |
 | The vertical-retrace window length (20 of 262 lines). | 1 (approximation) | Satisfies the kernel's poll; the real window has not been measured. | [[NV2A GPU]] |
-| The ACPI PM timer rate (3.579545 MHz) and the meaning of the MCPX-specific PM registers (GPE enables and a toggled GPIO). | 2 + 1 (accesses only) | Registers stored and traced; semantics unknown. | [[MCPX Legacy Devices]] |
+| The meaning of the MCPX-specific PM registers (GPE enables and a toggled GPIO). | 2 + 1 (accesses only) | Registers stored and traced; semantics unknown. | [[MCPX Legacy Devices]] |
 | SMC register values: tray state, AV pack encoding, interrupt reasons, and the meaning of the scratch flags. | 3 (xboxdevwiki, factory debug guide) | Read by the kernel; no kernel behaviour that depends on them has been seen. | [[SMBus SMC and EEPROM]] |
 | ATA transfer timing (Ultra DMA mode 2 at 33 MB/s plus about 80 microseconds of command overhead). | 2 | Bounded from the public ATA tables; not measured on hardware. | [[IDE and Storage]] |
 | The shadow-compare function numbering. | 3 (nxdk) and 4 (xemu) disagree on values 1 to 6 | The model uses xemu's order; neither reading confirmed by a hardware test. | [[NV2A GPU]] |

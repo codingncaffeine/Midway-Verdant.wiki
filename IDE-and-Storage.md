@@ -1,6 +1,6 @@
 # IDE and Storage
 
-The console has one IDE channel with two devices on it: an **8 GB hard disk** as master and a **DVD drive** as slave. The disk is locked with the ATA security feature set, using a password the kernel derives from the console's EEPROM; the DVD drive is an ATAPI device. Both hang off the MCPX's IDE function (PCI 0:9.0), which has a primary channel at the legacy task-file ports and a bus-master DMA engine. This page documents the controller, the disk (identify, security, sector I/O), the image handling, the ATAPI drive as far as it is modelled, and the timing model.
+The console has one IDE channel with two devices on it: an **8 GB hard disk** as master and a **DVD drive** as slave. The disk is locked with the ATA security feature set, using a password the kernel derives from the console's EEPROM; the DVD drive is an ATAPI device. Both hang off the MCPX's IDE function (PCI 0:9.0), which has a primary channel at the legacy task-file ports and a bus-master DMA engine. This page documents the controller, the disk (identify, security, sector I/O), the image handling, the ATAPI drive and the game disc images it reads, and the timing model.
 
 ## The controller
 
@@ -16,11 +16,11 @@ The LPC bridge's register 0x8C enables the IDE and network functions; the firmwa
 
 ### Task file
 
-The usual ATA registers: data (16-bit), error/features, sector count, LBA low/mid/high, device (bit 4 selects slave, bit 6 selects LBA), status/command. The channel keeps one task file per device and routes by the device-select bit.
+The usual ATA registers: data (16-bit), error/features, sector count, LBA low/mid/high, device (bit 4 selects slave, bit 6 selects LBA), status/command. The channel keeps one task file per device and routes by the device-select bit. Every command-block write except the command goes to **both** drives, and only the selected one takes data and commands: a driver may load the task file (features, count, LBA) and then select the drive.
 
 - Reading **status** acknowledges the interrupt; reading **alternate status** (port 0x3F6) does not.
 - A command written while BSY is set is lost.
-- Writing the control register: bit 2 is SRST (software reset, edge-detected), bit 1 is nIEN (interrupt mask), bit 7 is HOB (selects the high-order bytes of the 48-bit registers for reads).
+- Writing the control register: bit 2 is SRST (software reset, edge-detected; a reset keeps the drive's security state), bit 1 is nIEN (interrupt mask), bit 7 is HOB (selects the high-order bytes of the 48-bit registers for reads).
 - A position with no device attached reads as status zero, as an open cable does.
 - Interrupts are raised as a level on IRQ 14 and dropped by the status read or by writing a new command.
 
@@ -29,7 +29,7 @@ The usual ATA registers: data (16-bit), error/features, sector count, LBA low/mi
 A standard SFF-8038-style engine:
 
 - **Command** (+0): bit 0 start, bit 3 direction. Writing start while a DMA command is pending lets the device proceed (a scheduled continuation one microsecond later).
-- **Status** (+2): bit 0 active, bit 1 error and bit 2 interrupt (both write-one-to-clear), bits 5-6 software-owned.
+- **Status** (+2): bit 0 active, bit 1 error and bit 2 interrupt (both write-one-to-clear), bits 5-6 software-owned. The interrupt bit follows every device interrupt.
 - **PRD table pointer** (+4): dword-aligned physical address, byte-writable.
 
 The table is walked as `{address, byte count | end-of-table in bit 31}` entries; a byte count of zero means 64 KiB; odd bits are masked. A walk that cannot complete (table or target outside RAM, or it runs out before the transfer does) sets the error bit and aborts the command.
@@ -95,40 +95,60 @@ The machine runs this against the real kernel: the password the kernel derived m
 
 The disk image is a **raw** file: 512-byte sectors, read and written in place, sparse files stay sparse. The file size must be a whole number of sectors. A retail layout is 8 GiB.
 
-- A qcow2 image is not read directly: convert it to raw first (`qemu-img convert -O raw`).
+- **A blank drive is created on demand.** `--create-hdd FILE` writes a sparse 8 GB retail-layout drive: the five partitions (X, Y, Z, C, E) at the retail offsets, formatted FATX, with E: holding the empty TDATA and UDATA folders games save under. C: is empty, so without a game disc the kernel finds no dashboard; games boot. On Windows the new file is flagged sparse before it is written (NTFS otherwise allocates all 8 GB); ext4, btrfs, xfs and APFS keep it sparse by themselves. The libretro core's Hard drive option picks Drive 1 to 3, each its own file, created on first use.
+- `mv-fatx ls IMAGE PARTITION [PATH]` lists a folder and `mv-fatx get IMAGE PARTITION PATH OUT` copies a file or a folder out of a raw or qcow2 image in the retail layout (the superblock, the 16- or 32-bit allocation table and 64-byte directory entries per the public FATX description). It reads a test program's results and saves off the drive.
+- A qcow2 image is not booted directly: convert it to raw first (`qemu-img convert -O raw`).
 - Without `--hdd` there is no drive on the cable, and the DVD drive is the only device.
 - `--hdd-unlocked` presents the drive unlocked; useful when testing without an EEPROM.
 - Writes go straight through to the file. **Test runs should use a scratch copy, never an image that holds data you care about.**
 
 ## The DVD drive (ATAPI)
 
-The slave is an ATAPI drive modelled up to what the kernel's initialisation touches. It identifies as a DVD-ROM device with 12-byte packets.
+The slave is an ATAPI drive. It identifies as a DVD-ROM device with 12-byte packets.
 
 ### Reset and identify
 
 - After reset the signature registers carry the ATAPI signature and DRDY is clear until a command.
 - IDENTIFY PACKET DEVICE (0xA1) returns the ATAPI identify block: removable, CD/DVD, 12-byte packets; DMA modes and UDMA modes 0-2 advertised; the PACKET feature set.
 - IDENTIFY DEVICE (0xEC) on an ATAPI device aborts with the signature, as the standard requires.
+- ATAPI packet data moves through the bus master when the DMA feature bit asks for it.
 
 ### Commands and packets
 
 - ATA commands: DEVICE RESET (0x08), SET FEATURES, a few power commands.
-- PACKET (0xA0): the 12-byte command block follows on the data port; interrupt reason and byte-count limit are maintained as the standard describes.
+- PACKET (0xA0): the 12-byte command block follows on the data port; interrupt reason and byte-count limit are maintained as the standard describes. Long PIO transfers are supported.
 
 | Packet | Behaviour |
 |---|---|
-| TEST UNIT READY (0x00) | Check condition: not ready, medium not present (sense 2/3A/00). |
-| REQUEST SENSE (0x03) | Returns the stored sense. |
-| INQUIRY (0x12) | CD/DVD device, removable. |
-| START STOP UNIT (0x1B), PREVENT ALLOW MEDIUM REMOVAL (0x1E) | Accepted. |
-| GET EVENT STATUS NOTIFICATION (0x4A) | Media class, no change, no media. |
-| GET CONFIGURATION (0x46) | A profile list with the DVD-ROM and CD-ROM profiles and no current profile. |
-| READ CAPACITY (0x25), READ (10/12) (0x28/0xA8), READ TOC (0x43), READ DVD STRUCTURE (0xAD), MODE SENSE/SELECT (10) (0x5A/0x55) | Check condition: medium not present. |
-| Anything else | Check condition: illegal request, invalid command. |
+| TEST UNIT READY (0x00) | Ready with a disc; check condition, medium not present (sense 2/3A/00) without one; not ready, becoming ready (02/04/01) while the disc spins up |
+| REQUEST SENSE (0x03) | Returns the stored sense |
+| INQUIRY (0x12) | CD/DVD device, removable |
+| START STOP UNIT (0x1B), PREVENT ALLOW MEDIUM REMOVAL (0x1E) | Accepted |
+| GET EVENT STATUS NOTIFICATION (0x4A) | Media class, no change |
+| GET CONFIGURATION (0x46) | A profile list with the DVD-ROM and CD-ROM profiles and no current profile |
+| READ CAPACITY (0x25) | The last sector of the game partition and the 2048-byte block size |
+| READ (10/12) (0x28/0xA8) | Sectors of the game partition (below) |
+| READ DVD STRUCTURE (0xAD) | The structure reads the kernel makes: with a disc, the game partition selected and authenticated, book type D (an Xbox game disc) version 1 |
+| MODE SENSE/SELECT (10) (0x5A/0x55) | MODE SENSE answers the security and capabilities pages (even without a disc); MODE SELECT takes the parameter list, including the security page with a challenge, from the host |
+| READ TOC (0x43) | Answered |
+| Anything else | Check condition: illegal request, invalid command |
 
-The kernel's initialisation of the drive runs through SET FEATURES, IDENTIFY PACKET DEVICE, TEST UNIT READY and REQUEST SENSE, and the model answers all four in a way the kernel accepts.
+Without a disc, the media commands end with check condition, medium not present; the kernel's initialisation (SET FEATURES, IDENTIFY PACKET DEVICE, TEST UNIT READY, REQUEST SENSE) is satisfied either way.
 
-Not modelled: any media at all (no image reading, no XISO or Redump handling), the drive's disc authentication handshake (a vendor mode page the kernel drives), the tray, and the START STOP load/eject being reflected in the SMC's tray state.
+### Game disc images
+
+`--dvd FILE` (the libretro core's game path) puts an image in the tray. Two layouts are recognised by the XDVDFS volume descriptor in sector 32 of the game partition:
+
+- **XISO**: the game partition alone.
+- **Full dump** (Redump layout): the video partition first, the game partition at byte offset 0x18300000.
+
+The drive reads 2048-byte sectors of the game partition, reports the disc authenticated with the game partition selected, and answers the structure reads. The image is read-only. The kernel accepts the disc, reads the volume and launches the game's executable from it.
+
+**Spin-up.** After power-on, the reset line or a tray load, the disc spins up for 2 seconds, and media commands meanwhile end with NOT READY, BECOMING READY while the host polls. Answering at once let the kernel read the game's header before its boot animation was ready to take the game's logo, so the logo never appeared under the console's own.
+
+**Reader thread.** A READ in DMA mode starts the read on a thread of the image's own and collects it when the bus master begins the data phase; the drive's modelled time runs meanwhile, and a reset or another command collects and drops it. Before this, every READ was a blocking `fread` on the CPU's thread, and from a disc image on a spinning disk a cold read held single frames for 70-270 ms. After each read the thread reads 512 KiB (256 sectors) on from its end, which streaming titles ask for next. On Linux a second thread reads the whole game partition once at the idle I/O class (when it fits in half the available memory) so the page cache holds it, and stops when the image closes or memory is short. Measured from a cold cache on an on-rails shooter's boot and first levels: waits fell from 960 to 154 ms and frames over 16.7 ms from 26 to 11 (the rest being first-time shader compiles).
+
+Not modelled: the tray hardware (the START STOP load/eject is not reflected in the SMC's tray state), and the disc's copy-protection challenge responses beyond reporting the disc authenticated.
 
 ## Timing
 
@@ -143,16 +163,16 @@ The 33 MB/s and the overhead are modelled values, not measured from hardware: th
 ## Tests and instruments
 
 - The boot smoke test reaches the unlock and the configuration-sector write when an image is supplied.
+- The end-of-run summary shows each IDE drive's status, error and last command and the bus master's state, so a command still in flight is visible. The unload report of the libretro core counts host time spent in disc and disk image I/O, read-ahead hits and warmed bytes.
 - `--trace pio` logs each IDE command with its parameters, `--trace boot` logs the lock state changes.
 - The channel keeps counters for commands, sectors read and sectors written.
 
-There is no dedicated unit test yet for the ATA and ATAPI command paths; their behaviour is checked through the kernel's own traffic on the boot path.
+Unit tests (`Ide.*`, `DvdImage.*`, `HddFormat.*`) cover the security unlock and its refusal, software reset, ATAPI REQUEST SENSE over PIO and the bus master, the bus-master interrupt bit on an ATAPI error, MODE SENSE without media, the disc spin-up, task-file writes reaching both devices, the image kinds and the blank drive's layout. The ATA data commands are otherwise checked through the kernel's own traffic on the boot path.
 
 ## Open items
 
-- A disc: XISO and Redump-format images, and the authentication handshake, are the next step for the drive.
 - 48-bit LBA is not implemented; the kernel's 8 GB disk fits in 28 bits.
-- Seek and rotational timing, and write-cache behaviour, are not modelled.
-- A native qcow2 reader is not part of the emulator.
+- Seek and rotational timing, and write-cache behaviour, are not modelled; disc read timing is the modelled transfer time.
+- A native qcow2 reader is not part of the booting path (only `mv-fatx` reads qcow2).
 
 Provenance for each fact above: see [[Clean-Room Receipts]].
