@@ -1,6 +1,6 @@
 # CPU and Fast Mode
 
-The console's CPU is a 733.333 MHz Intel Pentium III "Coppermine" on a 133.333 MHz front-side bus (multiplier 5.5), with 128 KiB of L2 cache, MMX and SSE and no SSE2. The project runs it two ways behind one interface: a **hardware-virtualised fast mode** (on Linux through KVM, the default and the way to play) and a **cycle-counted interpreter** of our own (`--cpu p6`, built, checked against the fast mode, not yet fast enough for play). This page documents the backend interface, the KVM backend in detail, the guest clock, and the interpreter with its role as the accurate path.
+The console's CPU is a 733.333 MHz Intel Pentium III "Coppermine" on a 133.333 MHz front-side bus (multiplier 5.5), with 128 KiB of L2 cache, MMX and SSE and no SSE2. The project runs it two ways behind one interface: a **hardware-virtualised fast mode** (on Linux through KVM, the default and the way to play) and a **reference interpreter and recompiler** of our own (`--cpu p6`, checked against the fast mode instruction by instruction; its runs repeat exactly; not play speed). This page documents the backend interface, the KVM backend in detail, the guest clock, and the interpreter with its role as the reference.
 
 On a host without `/dev/kvm`, or on a platform with no hypervisor backend (Windows today), `--cpu kvm` reports why and exits; `--cpu p6` runs anywhere.
 
@@ -107,7 +107,7 @@ The live renderer needs to know when the CPU rewrites a texture or render target
 - The kernel's 1 ms timer interrupt reaches the guest at 1000 Hz: 950 to 1050 over a two-second run.
 - The run ends with the kernel in its idle loop (protected mode, in the kernel's address range) and the boot smoke test checks the register state.
 
-## The cycle-counted core
+## The reference core
 
 `--cpu p6` runs our own Pentium III interpreter behind the same `CpuBackend` interface. Its instruction stream is the master timeline: the scheduler advances at every deadline the core crosses and before every device access, so events fire at exact cycles, and `HLT` sleeps the clock to the next event. Milestones are polled on the timeline, so their timestamps are deterministic.
 
@@ -119,13 +119,13 @@ The live renderer needs to know when the CPU rewrites a texture or render target
 
 About twenty unit tests pin the decoder forms, the flag rules on asymmetric cases, strings, real-mode interrupts, the switch to protected mode, paging and a page fault through the IDT.
 
-Why it exists alongside the fast mode:
+Why it exists alongside the fast mode, which is the way to play:
 
-1. A hardware-virtualised guest runs at host speed with no cycle count, so it can never be the accurate path.
+1. Its runs repeat exactly (the same instructions, interrupts and pictures every time), so a change can be checked against a recorded run of several games, which a hardware-virtualised guest cannot give.
 2. The fast mode boots the machine and lets every device be developed against a running kernel; the interpreter is checked against it instruction by instruction.
-3. Players want full speed, which the fast mode gives.
+3. It tells a device bug from a CPU bug: a title that fails the same way on both cores has a device fault.
 
-The next steps for the interpreter are speed (a decoded-instruction cache, then a recompiler that keeps its cycle accounting) and hardware timing constants.
+A recompiler that keeps the interpreter's accounting is built and produces identical runs. Running a 733 MHz Pentium III cycle-timed at play speed is beyond what any emulator of this era's CPUs achieves, so the project plays on the fast mode and keeps this core as its reference.
 
 ## Open items
 

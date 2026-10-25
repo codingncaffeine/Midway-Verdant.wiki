@@ -50,10 +50,10 @@ The APU's frame event walks the voices and fills the GP's mix buffer under the m
 
 | Backend | Role | State |
 |---|---|---|
-| Our own cycle-counted Pentium III core (`--cpu p6`) | The **accurate** path: a full IA-32 interpreter with a P6 pipeline cycle model; its instruction stream is the master clock | Built, checked against KVM instruction by instruction; not yet fast enough for play |
-| KVM hardware virtualisation (`--cpu kvm`, the default) | The **fast mode**, and the oracle for differential testing | Built; Linux only |
+| Our own Pentium III core (`--cpu p6`) | The **reference**: a full IA-32 interpreter and recompiler with a P6 timing model; its instruction stream is the master clock, so runs repeat exactly | Built, checked against KVM instruction by instruction; not play speed |
+| KVM hardware virtualisation (`--cpu kvm`, the default) | The **fast mode**, the way to play, and the oracle for differential testing | Built; Linux only |
 
-A virtualised guest runs at host speed with no cycle count, so it can never be the accurate path. It is kept because it boots the machine, so every device can be developed against a running kernel; because running the same boot on both backends and diffing the device-visible traces is the fastest known way to make an interpreter correct (`--oracle`); and because players want full speed before the accurate core reaches it. Details in [[CPU and Fast Mode]].
+A virtualised guest runs at host speed with no cycle count; it is the way to play. The reference core is kept because its runs repeat exactly, so changes are checked against recorded runs, and because running the same boot on both backends and diffing the device-visible traces is the fastest known way to make an interpreter correct (`--oracle`). Details in [[CPU and Fast Mode]].
 
 ## The embeddable core boundary
 

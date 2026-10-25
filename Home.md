@@ -2,7 +2,7 @@
 
 **Midway Verdant** is a low-level, clean-room emulator of the original Xbox, written in C++23. The console's own boot ROM, flash image and kernel run unmodified on an emulated machine: the MCPX southbridge, the NV2A graphics processor, the audio processor with its DSPs, IDE storage, the SMBus devices and the legacy PC devices behind the LPC bridge. There is no high-level emulation of the kernel or of any library: the firmware talks to emulated registers and the emulator answers as the hardware does.
 
-The goal is to be as cycle-accurate as can be achieved. One master clock in guest cycles drives every device, interrupt and DMA latency, so a run is deterministic and the timings a program can observe match the console's. A hardware-virtualised fast mode (KVM on Linux) runs the guest CPU at host speed for play and doubles as the oracle that our own cycle-counted CPU core is checked against. The machine plays the boot animation with sound and runs retail game discs through a standalone SDL3 window and a libretro core. See [[Architecture]] and [[Status]].
+The goal is to play the console's games at full speed with the firmware running as it does on the console. The guest CPU runs under hardware virtualisation (KVM on Linux) at host speed, with the console's time kept from the work it does, while every device around it is emulated on a timeline of console cycles. Our own Pentium III interpreter and recompiler are kept as the reference: the KVM core is checked against them, and they make runs that repeat exactly for testing. The machine runs retail game discs as a libretro core (offered as an optional Xbox core by [Emutastic for Linux](https://github.com/codingncaffeine/Emutastic-For-Linux)) and in a standalone SDL3 window. See [[Architecture]] and [[Status]].
 
 Repository: <https://github.com/codingncaffeine/Midway-Verdant> (GPL-3.0).
 
@@ -22,7 +22,7 @@ Midway Verdant contains no Microsoft code or data and ships none. You supply dum
 - a raw hard-disk image (a qcow2 image has to be converted to raw first),
 - optionally an EEPROM image: when none is given, one is generated from the running kernel's own key (see [[SMBus SMC and EEPROM]]).
 
-Game discs are read from XISO or full-dump images. A host with `/dev/kvm` is required for the fast mode, which is the way to play; the interpreter (`--cpu p6`) runs anywhere but is not yet fast enough. Building needs a C++23 compiler, CMake, Ninja and SDL3; the Vulkan renderer loads the Vulkan loader at run time and the tests that need a device skip when there is none.
+Game discs are read from XISO or full-dump images. A host with `/dev/kvm` is required to play; the reference interpreter (`--cpu p6`) runs anywhere but is not play speed. Building needs a C++23 compiler, CMake, Ninja and SDL3; the Vulkan renderer loads the Vulkan loader at run time and the tests that need a device skip when there is none.
 
 ## Start here
 
@@ -46,7 +46,7 @@ Game discs are read from XISO or full-dump images. A host with `/dev/kvm` is req
 | [[APU and DSP56300]] | The live audio processing unit, voice synthesis, the idle-voice protocol, our DSP56300 decoder, core (with a compiled execution path) and DMA engine, and what the firmware's audio program does. |
 | [[ACI AC97]] | The AC'97 controller: bus-master channels, descriptor lists consumed at 48 kHz, and the interrupt rules the kernel depends on. |
 | [[USB and Network]] | The OpenHCI controllers, the front-panel hub, the gamepad with rumble, and the network controller with no cable. |
-| [[CPU and Fast Mode]] | The backend interface, the KVM backend and the guest clock, and our cycle-counted interpreter with its KVM oracle. |
+| [[CPU and Fast Mode]] | The backend interface, the KVM backend and the guest clock, and our reference interpreter with its KVM oracle. |
 
 ## Deep dives
 
