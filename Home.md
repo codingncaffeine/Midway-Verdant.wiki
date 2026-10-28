@@ -19,8 +19,10 @@ Midway Verdant contains no Microsoft code or data and ships none. You supply dum
 
 - the 512-byte MCPX boot ROM,
 - a flash image (256 KiB, 512 KiB or 1 MiB),
-- a raw hard-disk image (a qcow2 image has to be converted to raw first),
-- optionally an EEPROM image: when none is given, one is generated from the running kernel's own key (see [[SMBus SMC and EEPROM]]).
+- nothing else: the hard disk (blank, retail layout) is created on the first start; a raw image of your own can be used instead (a qcow2 one has to be converted to raw first),
+- and the EEPROM is generated from the running kernel's own key on the first start, then kept (see [[SMBus SMC and EEPROM]]).
+
+**To play:** [[Installing and Playing]] walks through the release core in RetroArch, from the download to a game with a working controller.
 
 Game discs are read from XISO or full-dump images. A host with `/dev/kvm` is required to play; the reference interpreter (`--cpu p6`) runs anywhere but is not play speed. Building needs a C++23 compiler, CMake, Ninja and SDL3; the Vulkan renderer loads the Vulkan loader at run time and the tests that need a device skip when there is none.
 

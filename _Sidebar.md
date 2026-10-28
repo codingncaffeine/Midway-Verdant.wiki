@@ -2,6 +2,7 @@
 
 **Start Here**
 - [[Home]]
+- [[Installing and Playing]]
 - [[Status]]
 - [[Architecture]]
 - [[Clean-Room Methodology]]
