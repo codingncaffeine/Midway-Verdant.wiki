@@ -1,6 +1,16 @@
 # Installing and Playing
 
-Midway Verdant is a libretro core: it runs inside a libretro frontend. This page covers RetroArch on Linux, from the download to a game with a working controller. [Emutastic for Linux](https://github.com/codingncaffeine/Emutastic-For-Linux) will offer it as its Xbox core in its next release.
+Midway Verdant is a libretro core: it runs inside a libretro frontend. The easiest is Emutastic for Linux, which has it built in; RetroArch works too, from the download to a game with a working controller below.
+
+## Emutastic for Linux (the easiest way)
+
+[Emutastic for Linux](https://github.com/codingncaffeine/Emutastic-For-Linux) has the original Xbox built in, running this core (from version 1.9.4).
+
+1. Install Emutastic: from its [releases page](https://github.com/codingncaffeine/Emutastic-For-Linux/releases/latest) (a tarball or a `.deb`), or from the AUR as `emutastic-bin`.
+2. *Preferences → System Files*: add your MCPX boot ROM and BIOS under Xbox. The EEPROM and the hard disk are made on the first start.
+3. Import your Xbox disc images and play.
+
+The core ships with Emutastic, and is also a downloadable core in *Preferences → Cores* (and in *Download All Recommended*): new versions of Midway Verdant arrive there as updates. Every core option is in *Preferences → Core Options → Midway Verdant*, and the internal resolution and anisotropic filtering are in the in-game overlay too.
 
 ## What you need
 
@@ -9,7 +19,7 @@ Midway Verdant is a libretro core: it runs inside a libretro frontend. This page
 | The core | `midway_verdant_libretro-linux-x86_64.zip` from the [releases page](https://github.com/codingncaffeine/Midway-Verdant/releases/latest). One self-contained file; it runs on any x86-64 distribution with glibc 2.27 or newer (2018 on). Nothing else to install. |
 | Your console's firmware | The 512-byte MCPX boot ROM and the flash BIOS (256 KiB, 512 KiB or 1 MiB), dumped from your own console. They are found by size, whatever they are named. |
 | Games | Disc images: XISO or full dumps (Redump layout), also FAT32 copies split into `NAME.1.iso`, `NAME.2.iso`, ... |
-| The PC | An x86-64 CPU with hardware virtualization (Intel VT-x or AMD-V), switched on in the firmware setup; a GPU with a Vulkan 1.1 driver (any current NVIDIA, AMD or Intel driver). |
+| The PC | An x86-64 CPU with hardware virtualization (Intel VT-x or AMD-V), switched on in the firmware setup; a GPU with a Vulkan 1.1 driver (any current graphics driver). |
 
 Everything else is made on the first start: the EEPROM is generated from the BIOS's own kernel and saved as `eeprom.bin`, and a blank retail-layout hard disk is created as `xbox_hdd.raw` (sparse: almost no space until games write to it). A hard-disk image of your own can be used instead: a raw image of 8 GB or more in the same folder (convert a qcow2 one with `qemu-img convert -O raw xbox_hdd.qcow2 xbox_hdd.raw`).
 
@@ -63,7 +73,7 @@ The first start of each game compiles its shaders: a stutter or two the first ti
 
 ## Tested
 
-- RetroArch 1.22.2 on Arch Linux (KDE Plasma on Wayland, NVIDIA): installed from the menu, first start from an empty folder, picture, sound and a controller (on `sdl2`).
+- RetroArch 1.22.2 on Arch Linux (KDE Plasma on Wayland): installed from the menu, first start from an empty folder, picture, sound and a controller (on `sdl2`).
 - The release core booted from a first start in containers of Arch, Debian 13, Fedora 44, openSUSE Tumbleweed, Ubuntu 20.04 and Ubuntu 24.04. On Debian 12 and Ubuntu 22.04 it starts, but their software Vulkan driver stalls; not yet tried there with a hardware GPU driver.
 - RetroArch from Steam runs cores inside Steam's container, which may not pass `/dev/kvm` through: not tested.
 
