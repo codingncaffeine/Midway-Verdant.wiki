@@ -15,7 +15,7 @@ Two reasons:
 
 ## What you need
 
-Midway Verdant contains no Microsoft code or data and ships none. You supply dumps from your own console:
+Midway Verdant contains none of the console maker's code or data and ships none. You supply dumps from your own console:
 
 - the 512-byte MCPX boot ROM,
 - a flash image (256 KiB, 512 KiB or 1 MiB),
